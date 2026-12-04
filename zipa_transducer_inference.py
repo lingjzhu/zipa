@@ -128,19 +128,46 @@ class ZIPA_Transducer(nn.Module):
         self.fbank = Fbank()
         self.device = params.device
 
-    def predict(self, feature, feature_lens):
+        # Additional attributes for timestamp calculation
+        self.frame_shift = self.fbank.config.frame_shift
+        self.subsampling_factor = params["subsampling_factor"]
+        self.time_per_frame_index = self.frame_shift * self.subsampling_factor
+
+    def predict(self, feature, feature_lens, return_timestamps=False):
 
         encoder_out, encoder_out_lens = self.model.forward_encoder(feature.to(self.device), feature_lens.to(self.device))
 
-        hyp_tokens = greedy_search_batch(
+        print("Encoder out shape:", encoder_out.shape)
+        print("Encoder out lens:", encoder_out_lens)
+
+        encoder_out_size_zero = encoder_out.size(0)
+        print(f"encoder_out.size(0): {encoder_out_size_zero}")
+
+        decoding_results = greedy_search_batch(
             model=self.model,
             encoder_out=encoder_out,
             encoder_out_lens=encoder_out_lens,
+            # Always use timestamps here; avoids editing greedy_search_batch and returns a more consistent object
+            return_timestamps=True,
         )
+
         hyps = []
-        for hyp in self.bpe_model.decode(hyp_tokens):
+        for hyp in self.bpe_model.decode(decoding_results.hyps):
             hyps.append(hyp.split())
-        return hyps
+        decoding_results.hyps = hyps
+
+        if return_timestamps:
+            timestamps_in_seconds = []
+            for batch_item_timestamps in decoding_results.timestamps:
+                sec_timestamps = [round(t * self.time_per_frame_index, 2) for t in batch_item_timestamps]
+                timestamps_in_seconds.append(sec_timestamps)
+            
+            decoding_results.timestamps = timestamps_in_seconds
+        else:
+            decoding_results.timestamps = None
+            decoding_results.scores = None
+
+        return decoding_results
 
     def get_fbank(self, audio):
         features = self.fbank.extract_batch(
@@ -151,12 +178,12 @@ class ZIPA_Transducer(nn.Module):
         return features, feature_lens
 
 
-    def inference(self, audio):
+    def inference(self, audio, return_timestamps=False):
 
         features, feature_lens = self.get_fbank(audio)
-        hyps = self.predict(features, feature_lens)
-        
-        return hyps
+        decoding_results = self.predict(features, feature_lens, return_timestamps=return_timestamps)
+
+        return decoding_results
 
 
 def initialize_model(model_path, bpe_model):
@@ -179,8 +206,9 @@ if __name__ == "__main__":
 
     import torchaudio
 
-    
-    model_path = "zipformer_weights/zipa_large_noncausal_500000_avg10.pth"
+    model_dir = os.getenv("MODEL_DIR", "zipformer_weights")
+
+    model_path = os.path.join(model_dir, "zipa_large_noncausal_500000_avg10.pth")
     bpe_model_path = "ipa_simplified/unigram_127.model"
 
     model = initialize_model(model_path, bpe_model_path)

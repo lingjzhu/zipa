@@ -171,8 +171,8 @@ if __name__ == "__main__":
 
     import torchaudio
 
-   
-    model_path = "zipformer_weights/zipa_large_crctc_500000_avg10.pth"
+    model_dir = os.getenv("MODEL_DIR", "zipformer_weights")
+    model_path = os.path.join(model_dir, "zipa_large_crctc_500000_avg10.pth")
     bpe_model_path = "ipa_simplified/unigram_127.model"
 
     model = initialize_model(model_path, bpe_model_path)
